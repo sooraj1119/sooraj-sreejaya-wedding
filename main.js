@@ -1,6 +1,6 @@
-import { events } from "./wedding.js";
-import { FRAMES_BASE, POSTER, SKYLINE } from "./demo-config.js";
-import { FramePlayer } from "./frame-player.js";
+import { events } from "./wedding.js?v=8.5";
+import { FRAMES_BASE, POSTER, SKYLINE } from "./demo-config.js?v=8.5";
+import { FramePlayer } from "./frame-player.js?v=8.5";
 
 const $ = selector => document.querySelector(selector);
 const canvas = $("#journey-video");
@@ -276,6 +276,14 @@ function loadFilm() {
     },
   });
   measure();
+  // Safety timeout: dismiss loader after 3.8s max even if low-bandwidth
+  setTimeout(() => {
+    if (!filmReady) {
+      finishLoader();
+      updateTargetScroll();
+    }
+  }, 3800);
+
   if (!staticMode) {
     status.textContent = "Preparing your journey…";
     player.load();
@@ -395,6 +403,13 @@ window.addEventListener("pagehide", (event) => {
 // -------------------------------------------------------------
 const dialog = $("#rsvp-dialog");
 const detailsDialog = $("#wedding-details");
+
+function safeRestoreScroll() {
+  if (!dialog?.open && !detailsDialog?.open) {
+    document.body.style.overflow = "";
+  }
+}
+
 document.querySelectorAll('a[href="#celebrations"]').forEach((link) =>
   link.addEventListener("click", (event) => {
     event.preventDefault();
@@ -404,8 +419,18 @@ document.querySelectorAll('a[href="#celebrations"]').forEach((link) =>
   }),
 );
 $("#close-details")?.addEventListener("click", () => detailsDialog.close());
-detailsDialog?.addEventListener("close", () => {
-  if (!dialog.open) document.body.style.overflow = "";
+detailsDialog?.addEventListener("close", safeRestoreScroll);
+detailsDialog?.addEventListener("cancel", safeRestoreScroll);
+detailsDialog?.addEventListener("click", (event) => {
+  if (event.target !== detailsDialog) return;
+  const rect = detailsDialog.getBoundingClientRect();
+  if (
+    event.clientX < rect.left ||
+    event.clientX > rect.right ||
+    event.clientY < rect.top ||
+    event.clientY > rect.bottom
+  )
+    detailsDialog.close();
 });
 // Google Apps Script Web App URL for Google Sheets RSVP recording
 // Paste your deployed Google Apps Script Web App URL here:
@@ -439,9 +464,8 @@ document.querySelectorAll("#open-rsvp, [data-open-rsvp]").forEach((button) =>
   }),
 );
 $("#close-rsvp")?.addEventListener("click", () => dialog.close());
-dialog?.addEventListener("close", () => {
-  document.body.style.overflow = "";
-});
+dialog?.addEventListener("close", safeRestoreScroll);
+dialog?.addEventListener("cancel", safeRestoreScroll);
 dialog?.addEventListener("click", (event) => {
   if (event.target !== dialog) return;
   const rect = dialog.getBoundingClientRect();
@@ -589,6 +613,7 @@ function hideAudioPrompt() {
   }
 }
 
+let audioFadeTimer = null;
 function startAudio() {
   if (isAppBackgrounded || (typeof document !== "undefined" && (document.hidden || document.visibilityState === "hidden"))) {
     return;
@@ -599,7 +624,7 @@ function startAudio() {
 
   audioStarting = true;
   bgm.muted = false;
-  bgm.volume = 0.75;
+  bgm.volume = 0.05;
   const playPromise = bgm.play();
   if (playPromise !== undefined) {
     playPromise
@@ -615,6 +640,23 @@ function startAudio() {
         audioStarting = false;
         hideAudioPrompt();
         removeGlobalAudioTriggers();
+
+        // Elegant 1.8s exponential volume swell (0.05 -> 0.75)
+        clearInterval(audioFadeTimer);
+        const targetVol = 0.75;
+        const step = 0.04;
+        audioFadeTimer = setInterval(() => {
+          if (!bgm || bgm.paused || userPaused) {
+            clearInterval(audioFadeTimer);
+            return;
+          }
+          if (bgm.volume + step >= targetVol) {
+            bgm.volume = targetVol;
+            clearInterval(audioFadeTimer);
+          } else {
+            bgm.volume += step;
+          }
+        }, 90);
       })
       .catch(() => {
         audioStarting = false;

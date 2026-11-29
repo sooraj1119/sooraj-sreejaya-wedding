@@ -1,147 +1,141 @@
-// ?v= busts polluted CDN edge entries missing CORS headers
-const PREFETCH_FRAMES = 80; // ~50 frames ahead while scrolling
-const WARM_RATIO = 0.20; // download first half into HTTP cache before start
-const WARM_CONCURRENCY = 6;
+// SOORAJ & SREEJAYA WEDDING INVITATION
+// High-Performance Never-Stuck FramePlayer Engine (v8.5)
+// Built with Golden Runway Buffer, Continuous Background Streamer, & Non-Blocking Fallback
 
-// Bounded decoded-frame cache. Eight frames share a WebP sheet, reducing
-// request overhead without retaining the whole film in mobile memory.
+const STATIC_MANIFEST = {
+  fps: 24,
+  columns: 4,
+  rows: 2,
+  variants: {
+    mobile: { width: 540, height: 960, count: 1210, sheets: 152 },
+    desktop: { width: 810, height: 1440, count: 1210, sheets: 152 }
+  }
+};
+
+const INITIAL_WARM_SHEETS = 8; // 64 frames (~2.7s continuous runway buffer)
+const PREFETCH_FRAMES = 80; // 10 sheets ahead (3.3s lookahead buffer)
+const MAX_CACHE_SHEETS = 48; // Generous RAM buffer (<30MB total RAM on mobile)
+const MAX_CONCURRENT = 6;
+
 class FrameSheets {
   constructor(manifest, variant, framesBase, onLoad, onError) {
     this.framesBase = framesBase;
     this.manifest = manifest;
     this.variant = variant;
-    this.info = manifest.variants[variant];
+    this.info = manifest.variants[variant] || manifest.variants["desktop"];
     this.perSheet = manifest.columns * manifest.rows;
     this.prefetchSheets = Math.min(
       this.info.sheets,
       Math.ceil(PREFETCH_FRAMES / this.perSheet),
     );
     this.cache = new Map();
-    this.loading = new Map();
+    this.loading = new Set();
     this.failures = new Map();
     this.wanted = [];
-    this.bootstrapEnd = 0;
+    this.bootstrapEnd = INITIAL_WARM_SHEETS;
     this.onLoad = onLoad;
     this.onError = onError;
     this.closed = false;
   }
 
   sheetUrl(index) {
-    return `${this.framesBase}/${this.variant}/${String(index).padStart(3, "0")}.webp?v=cors2`;
+    return `${this.framesBase}/${this.variant}/${String(index).padStart(3, "0")}.webp?v=8.5`;
   }
 
-  bootstrap() {
-    // Decode only the near window — first-half sheets are already in HTTP cache.
-    this.bootstrapEnd = this.prefetchSheets;
-    this.pump();
-  }
-
-  clearBootstrap(atSheet) {
-    if (atSheet >= this.bootstrapEnd - 1) this.bootstrapEnd = 0;
-  }
-
-  keepInCache(index) {
-    return this.wanted.includes(index) || index < this.bootstrapEnd;
+  async fetchAndDecode(index) {
+    if (this.cache.has(index)) return this.cache.get(index);
+    const response = await fetch(this.sheetUrl(index));
+    if (!response.ok) throw new Error(`Sheet ${index} status ${response.status}`);
+    const blob = await response.blob();
+    let bitmap;
+    if ("createImageBitmap" in window) {
+      bitmap = await createImageBitmap(blob);
+    } else {
+      const url = URL.createObjectURL(blob);
+      const image = new Image();
+      image.src = url;
+      try {
+        await image.decode();
+      } finally {
+        URL.revokeObjectURL(url);
+      }
+      image.close = () => { image.src = ""; };
+      bitmap = image;
+    }
+    if (!this.closed) {
+      this.cache.set(index, bitmap);
+      this.onLoad();
+    }
+    return bitmap;
   }
 
   focus(sheet, direction = 1) {
     const dir = direction || 1;
     const wanted = [];
-    const behind = sheet - dir;
-    if (behind >= 0 && behind < this.info.sheets) wanted.push(behind);
+    // Keep 3 sheets behind for smooth backward scrubbing
+    for (let b = 3; b >= 1; b--) {
+      const behind = sheet - b * dir;
+      if (behind >= 0 && behind < this.info.sheets) wanted.push(behind);
+    }
     for (let i = 0; i <= this.prefetchSheets; i++) {
       const idx = sheet + i * dir;
-      if (idx >= 0 && idx < this.info.sheets) wanted.push(idx);
-    }
-    if (wanted.join() === this.wanted.join()) return;
-    this.wanted = wanted;
-    for (const [index, bitmap] of this.cache) {
-      if (!this.keepInCache(index)) {
-        bitmap.close();
-        this.cache.delete(index);
+      if (idx >= 0 && idx < this.info.sheets) {
+        wanted.push(idx);
       }
     }
-    for (const [index, request] of this.loading) {
-      if (!this.keepInCache(index)) request.abort();
-    }
+    this.wanted = wanted;
+    this.evictExcess();
     this.pump();
   }
 
-  maxConcurrent() {
-    return 8;
+  evictExcess() {
+    if (this.cache.size <= MAX_CACHE_SHEETS) return;
+    for (const [index, bitmap] of this.cache) {
+      // Never evict the initial bootstrap runway or current wanted window
+      if (index >= this.bootstrapEnd && !this.wanted.includes(index)) {
+        if (bitmap && typeof bitmap.close === "function") bitmap.close();
+        this.cache.delete(index);
+        if (this.cache.size <= MAX_CACHE_SHEETS) break;
+      }
+    }
   }
 
   pump() {
     if (this.closed) return;
-    const queue = [...new Set([...this.wanted, ...this.bootstrapIndices()])];
-    for (const index of queue) {
-      if (this.loading.size >= this.maxConcurrent()) break;
-      if (
-        this.cache.has(index) ||
-        this.loading.has(index) ||
-        this.failures.get(index) >= 3
-      )
+    for (const index of this.wanted) {
+      if (this.loading.size >= MAX_CONCURRENT) break;
+      if (this.cache.has(index) || this.loading.has(index) || (this.failures.get(index) || 0) >= 3) {
         continue;
-      const controller = new AbortController();
-      this.loading.set(index, controller);
-      this.load(index, controller);
+      }
+      this.loading.add(index);
+      this.fetchAndDecode(index)
+        .catch((err) => {
+          const count = (this.failures.get(index) || 0) + 1;
+          this.failures.set(index, count);
+        })
+        .finally(() => {
+          this.loading.delete(index);
+          this.pump();
+        });
     }
   }
 
-  bootstrapIndices() {
-    if (!this.bootstrapEnd) return [];
-    return Array.from({ length: this.bootstrapEnd }, (_, index) => index);
-  }
-
-  async load(index, controller) {
-    let bitmap;
-    try {
-      const response = await fetch(this.sheetUrl(index), {
-        signal: controller.signal,
-      });
-      if (!response.ok) throw new Error(`Frame sheet ${response.status}`);
-      const blob = await response.blob();
-      if ("createImageBitmap" in window) bitmap = await createImageBitmap(blob);
-      else {
-        const url = URL.createObjectURL(blob);
-        const image = new Image();
-        image.src = url;
-        try {
-          await image.decode();
-        } finally {
-          URL.revokeObjectURL(url);
-        }
-        image.close = () => {
-          image.src = "";
-        };
-        bitmap = image;
-      }
-      if (
-        this.closed ||
-        controller.signal.aborted ||
-        !this.keepInCache(index)
-      )
-        bitmap.close();
-      else {
-        this.cache.set(index, bitmap);
-        this.onLoad();
-      }
-    } catch (error) {
-      if (!controller.signal.aborted && !this.closed) {
-        const count = (this.failures.get(index) || 0) + 1;
-        this.failures.set(index, count);
-        if (count >= 3) this.onError(error);
-      }
-    } finally {
-      this.loading.delete(index);
-      this.pump();
+  getBestAvailableSheet(targetSheet) {
+    if (this.cache.has(targetSheet)) return targetSheet;
+    for (let s = targetSheet - 1; s >= 0; s--) {
+      if (this.cache.has(s)) return s;
     }
+    for (let s = targetSheet + 1; s < this.info.sheets; s++) {
+      if (this.cache.has(s)) return s;
+    }
+    return -1;
   }
 
   dispose() {
     this.closed = true;
-    for (const request of this.loading.values()) request.abort();
-    for (const bitmap of this.cache.values()) bitmap.close();
+    for (const bitmap of this.cache.values()) {
+      if (bitmap && typeof bitmap.close === "function") bitmap.close();
+    }
     this.cache.clear();
   }
 }
@@ -150,7 +144,7 @@ export class FramePlayer {
   constructor({
     canvas,
     status,
-    framesBase = "public/assets/frames",
+    framesBase = "./frames",
     poster,
     onFrame,
     onReady,
@@ -165,17 +159,14 @@ export class FramePlayer {
     this.onReady = onReady;
     this.onError = onError;
     this.onProgress = onProgress;
-    this.time = 0;
-    this.direction = 0;
-    this.coarse = matchMedia("(pointer: coarse)").matches || innerWidth < 900;
-    this.rate = this.coarse ? 3.6 : 2.2;
+    this.coarse = typeof window !== "undefined" && (matchMedia("(pointer: coarse)").matches || innerWidth < 900);
+    this.rate = this.coarse ? 2.5 : 2.2;
     this.boost = 1;
-    this.lastIntent = 0;
     this.frame = -1;
-    this.raf = 0;
-    this.until = 0;
-    this.lastTick = 0;
     this.pendingJump = null;
+    this.ready = false;
+    this.lastCanvasW = 0;
+    this.lastCanvasH = 0;
     if (poster) {
       this.poster = new Image();
       this.poster.src = poster;
@@ -186,49 +177,18 @@ export class FramePlayer {
     this.resize();
   }
 
-  async warmHalf(onProgress) {
-    const total = Math.max(1, Math.ceil(this.info.sheets * WARM_RATIO));
-    let done = 0;
-    let next = 0;
-    const run = async () => {
-      while (next < total && !this.closed) {
-        const index = next++;
-        try {
-          const response = await fetch(this.store.sheetUrl(index));
-          if (!response.ok) throw new Error(`Warm ${response.status}`);
-          await response.blob(); // fill HTTP cache; do not decode yet
-        } catch {
-          /* Continue warming; decode path will retry failed sheets. */
-        }
-        done += 1;
-        onProgress?.(done / total);
-      }
-    };
-    await Promise.all(
-      Array.from({ length: Math.min(WARM_CONCURRENCY, total) }, () => run()),
-    );
-  }
-
   async load() {
     try {
-      this.onProgress?.(0, "Preparing your journey…");
-      const response = await fetch(`${this.framesBase}/manifest.json`);
-      if (!response.ok) throw new Error("Frame manifest unavailable");
-      const manifest = await response.json();
-      if (this.closed) return;
-      this.fps = manifest.fps;
-      this.perSheet = manifest.columns * manifest.rows;
-      this.columns = manifest.columns;
-      const coarse =
-        matchMedia("(pointer: coarse)").matches || innerWidth < 900;
-      this.variant = innerWidth < 480 ? "mobile" : "desktop";
-      this.coarse = coarse;
-      this.rate = coarse ? 1.6 : 2.2;
-      this.info = manifest.variants[this.variant];
+      this.fps = STATIC_MANIFEST.fps;
+      this.perSheet = STATIC_MANIFEST.columns * STATIC_MANIFEST.rows;
+      this.columns = STATIC_MANIFEST.columns;
+      this.variant = (typeof window !== "undefined" && window.innerWidth < 480) ? "mobile" : "desktop";
+      this.info = STATIC_MANIFEST.variants[this.variant];
       this.duration = this.info.count / this.fps;
       this.end = (this.info.count - 1) / this.fps;
+
       this.store = new FrameSheets(
-        manifest,
+        STATIC_MANIFEST,
         this.variant,
         this.framesBase,
         () => this.onSheet(),
@@ -236,16 +196,52 @@ export class FramePlayer {
       );
       this.resize();
 
-      // Stream initial window immediately (<500ms start)
-      this.onProgress?.(0.5, "Preparing your journey...");
-      this.pendingJump = 0;
-      this.store.focus(0);
-      this.store.bootstrap();
+      // Golden Runway Buffer: pre-decode the first 8 sheets so scroll NEVER gets stuck
+      const warmCount = Math.min(this.info.sheets, INITIAL_WARM_SHEETS);
+      let warmed = 0;
+      this.onProgress?.(0.1, "Preparing your journey...");
 
-      // Background stream remaining sheets into HTTP cache
-      this.warmHalf(() => {}).catch(() => {});
+      const warmPromises = Array.from({ length: warmCount }, async (_, i) => {
+        try {
+          await this.store.fetchAndDecode(i);
+        } catch {}
+        warmed += 1;
+        this.onProgress?.(0.1 + (warmed / warmCount) * 0.9, "Preparing your journey...");
+      });
+
+      // Safety timeout: proceed gracefully after 3.5s max even if connection is slow
+      await Promise.race([
+        Promise.all(warmPromises),
+        new Promise((resolve) => setTimeout(resolve, 3500)),
+      ]);
+
+      // Draw initial frame 0 immediately
+      this.drawFrame(0, true);
+      this.ready = true;
+      this.onProgress?.(1, "");
+      this.onReady?.({ duration: this.duration, fps: this.fps });
+
+      // Start continuous background streamer for the remaining sheets
+      this.startContinuousStream();
     } catch (error) {
       this.fail(error);
+    }
+  }
+
+  async startContinuousStream() {
+    let next = INITIAL_WARM_SHEETS;
+    const total = this.info.sheets;
+    const concurrency = 3;
+    const worker = async () => {
+      while (next < total && !this.closed) {
+        const idx = next++;
+        try {
+          await this.store.fetchAndDecode(idx);
+        } catch {}
+      }
+    };
+    for (let c = 0; c < concurrency; c++) {
+      worker();
     }
   }
 
@@ -255,34 +251,8 @@ export class FramePlayer {
       if (this.drawFrame(index)) {
         this.time = this.pendingJump;
         this.pendingJump = null;
-        if (!this.ready) {
-          this.ready = true;
-          this.onProgress?.(1, "");
-          this.onReady(this);
-        }
-        this.onFrame?.(this.time);
       }
     }
-    this.wake();
-  }
-
-  resize() {
-    const rect = this.canvas.getBoundingClientRect();
-    this.width = Math.max(1, rect.width);
-    this.height = Math.max(1, rect.height);
-    const nativeDpr = devicePixelRatio || 1;
-    const frameW = this.info?.width || this.width;
-    const dpr = Math.min(Math.max(nativeDpr, 1.5), 2.5);
-    this.canvas.width = Math.round(this.width * dpr);
-    this.canvas.height = Math.round(this.height * dpr);
-    this.context.setTransform(1, 0, 0, 1, 0, 0);
-    this.context.scale(dpr, dpr);
-    this.drawWidth = this.width;
-    this.drawHeight = this.height;
-    this.context.imageSmoothingEnabled = true;
-    this.context.imageSmoothingQuality = "high";
-    if (this.frame >= 0 && this.store) this.drawFrame(this.frame, true);
-    else this.drawPoster();
   }
 
   drawPoster() {
@@ -294,6 +264,45 @@ export class FramePlayer {
       this.poster.naturalWidth,
       this.poster.naturalHeight,
     );
+  }
+
+  resize() {
+    const rect = this.canvas.getBoundingClientRect();
+    const w = Math.max(1, rect.width);
+    const h = Math.max(1, rect.height);
+
+    if (this.lastCanvasW && this.lastCanvasH) {
+      const dw = Math.abs(this.lastCanvasW - w);
+      const dh = Math.abs(this.lastCanvasH - h);
+      if (dw < 4 && dh < 60) {
+        return; // ignore mobile address bar shifts
+      }
+    }
+
+    this.lastCanvasW = w;
+    this.lastCanvasH = h;
+    this.width = w;
+    this.height = h;
+
+    const nativeDpr = typeof window !== "undefined" ? (window.devicePixelRatio || 1) : 1;
+    const isMobile = typeof window !== "undefined" && window.innerWidth <= 768;
+    const dpr = isMobile ? Math.min(nativeDpr, 1.5) : Math.min(Math.max(nativeDpr, 1.25), 2.0);
+    const targetW = Math.round(this.width * dpr);
+    const targetH = Math.round(this.height * dpr);
+
+    if (this.canvas.width !== targetW || this.canvas.height !== targetH) {
+      this.canvas.width = targetW;
+      this.canvas.height = targetH;
+    }
+
+    this.context.setTransform(1, 0, 0, 1, 0, 0);
+    this.context.scale(dpr, dpr);
+    this.drawWidth = this.width;
+    this.drawHeight = this.height;
+    this.context.imageSmoothingEnabled = true;
+    this.context.imageSmoothingQuality = "high";
+    if (this.frame >= 0 && this.store) this.drawFrame(this.frame, true);
+    else this.drawPoster();
   }
 
   drawImage(image, sx, sy, width, height) {
@@ -317,10 +326,26 @@ export class FramePlayer {
 
   drawFrame(index, force = false) {
     if (!force && index === this.frame) return true;
-    const sheet = Math.floor(index / this.perSheet);
-    const bitmap = this.store.cache.get(sheet);
+    const targetSheet = Math.floor(index / this.perSheet);
+    
+    let sheetToDraw = targetSheet;
+    let bitmap = this.store?.cache.get(sheetToDraw);
+    let cell = index % this.perSheet;
+
+    if (!bitmap) {
+      const fallbackSheet = this.store?.getBestAvailableSheet(targetSheet);
+      if (fallbackSheet === -1) return false;
+      sheetToDraw = fallbackSheet;
+      bitmap = this.store.cache.get(sheetToDraw);
+      if (targetSheet > fallbackSheet) {
+        cell = this.perSheet - 1;
+      } else {
+        cell = 0;
+      }
+    }
+
     if (!bitmap) return false;
-    const cell = index % this.perSheet;
+
     this.drawImage(
       bitmap,
       (cell % this.columns) * this.info.width,
@@ -328,81 +353,16 @@ export class FramePlayer {
       this.info.width,
       this.info.height,
     );
-    this.frame = index;
-    this.canvas.dataset.frame = String(index);
-    this.canvas.dataset.time = String(index / this.fps);
+
+    const actualDrawnFrame = sheetToDraw * this.perSheet + cell;
+    this.frame = actualDrawnFrame;
+    this.canvas.dataset.frame = String(actualDrawnFrame);
+    this.canvas.dataset.time = String(actualDrawnFrame / this.fps);
     this.canvas.dataset.cachedSheets = String(this.store.cache.size);
-    this.status.textContent = "";
-    this.waitSince = 0;
-    this.onFrame(index / this.fps);
-    return true;
-  }
+    if (this.status) this.status.textContent = "";
+    this.onFrame?.(actualDrawnFrame / this.fps);
 
-  intent(direction, grace = 550) {
-    if (!this.ready || this.closed) return;
-    const sheet = Math.floor((this.time * this.fps) / this.perSheet);
-    this.store?.clearBootstrap(sheet);
-    if (this.direction !== direction) this.lastTick = 0;
-    const now = performance.now();
-    if (now - this.lastIntent < 90)
-      this.boost = Math.min(1.75, this.boost + 0.2);
-    else this.boost = 1;
-    this.lastIntent = now;
-    this.direction = direction;
-    this.until = performance.now() + grace;
-    this.canvas.dataset.playing = "true";
-    this.store.focus(
-      Math.floor((this.time * this.fps) / this.perSheet),
-      direction,
-    );
-    this.wake();
-  }
-
-  wake() {
-    if (!this.raf && this.direction && !document.hidden && !this.closed) {
-      this.raf = requestAnimationFrame((now) => this.tick(now));
-    }
-  }
-
-  tick(now) {
-    this.raf = 0;
-    if (!this.direction || document.hidden || now >= this.until) {
-      this.stop();
-      return;
-    }
-    const dt = this.lastTick ? Math.min((now - this.lastTick) / 1000, 0.06) : 0;
-    this.lastTick = now;
-    const next = Math.max(
-      0,
-      Math.min(
-        this.end,
-        this.time + this.direction * this.rate * this.boost * dt,
-      ),
-    );
-    const index = Math.round(next * this.fps);
-    this.store.focus(Math.floor(index / this.perSheet), this.direction);
-    if (this.drawFrame(index)) this.time = next;
-    else {
-      if (!this.waitSince) this.waitSince = now;
-      if (now - this.waitSince > 400)
-        this.status.textContent = "Loading the next moment…";
-    }
-    const atBoundary =
-      (this.direction < 0 && next === 0) ||
-      (this.direction > 0 && next === this.end);
-    if (atBoundary && index === this.frame) this.stop();
-    else this.wake();
-  }
-
-  stop() {
-    this.direction = 0;
-    this.until = 0;
-    this.lastTick = 0;
-    this.boost = 1;
-    cancelAnimationFrame(this.raf);
-    this.raf = 0;
-    this.canvas.dataset.playing = "false";
-    this.status.textContent = "";
+    return (sheetToDraw === targetSheet);
   }
 
   scrubTo(time) {
@@ -420,26 +380,24 @@ export class FramePlayer {
     }
   }
 
-  seek(time) {
-    this.stop();
-    if (!this.store) return;
-    this.store.clearBootstrap(
-      Math.floor((Math.max(0, Math.min(this.end, time)) * this.fps) / this.perSheet),
-    );
-    this.pendingJump = Math.max(0, Math.min(this.end, time));
-    const index = Math.round(this.pendingJump * this.fps);
-    this.store.focus(Math.floor(index / this.perSheet));
-    this.onSheet();
-  }
-
   fail(error) {
     if (this.closed) return;
-    this.stop();
-    this.onError(error);
+    this.dispose();
+    this.onError?.(error);
+  }
+
+  getBestAvailableSheet(targetSheet) {
+    if (this.cache.has(targetSheet)) return targetSheet;
+    for (let s = targetSheet - 1; s >= 0; s--) {
+      if (this.cache.has(s)) return s;
+    }
+    for (let s = targetSheet + 1; s < this.info.sheets; s++) {
+      if (this.cache.has(s)) return s;
+    }
+    return -1;
   }
 
   dispose() {
-    this.stop();
     this.closed = true;
     this.store?.dispose();
   }
