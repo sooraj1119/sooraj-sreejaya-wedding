@@ -7,7 +7,7 @@ const STATIC_MANIFEST = {
   columns: 4,
   rows: 2,
   variants: {
-    mobile: { width: 324, height: 576, count: 1210, sheets: 152 },
+    mobile: { width: 252, height: 448, count: 1210, sheets: 152 },
     desktop: { width: 810, height: 1440, count: 1210, sheets: 152 }
   }
 };
@@ -53,7 +53,7 @@ class FrameSheets {
   }
 
   sheetUrl(index) {
-    const ver = this.variant === "mobile" ? "9.4" : "8.7";
+    const ver = this.variant === "mobile" ? "9.5" : "8.7";
     return `${this.framesBase}/${this.variant}/${String(index).padStart(3, "0")}.webp?v=${ver}`;
   }
 

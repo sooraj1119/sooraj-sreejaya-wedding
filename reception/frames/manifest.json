@@ -4,8 +4,8 @@
   "rows": 2,
   "variants": {
     "mobile": {
-      "width": 512,
-      "height": 288,
+      "width": 448,
+      "height": 252,
       "count": 480,
       "sheets": 80
     },
