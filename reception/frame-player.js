@@ -1,6 +1,6 @@
 // SOORAJ & SREEJAYA RECEPTION INVITATION
-// Crash-Proof & Never-Stuck FramePlayer Engine (8.8)
-// Strict GPU VRAM budget, fetch timeouts, exponential retry backoff, HTTP-only horizon warm, & static fallback
+// Crash-Proof & Butter-Smooth FramePlayer Engine (v8.9)
+// Whole-film HTTP warmup, quarter-frame crossfade blending, anti-thrash reverse scroll, & strict VRAM budget
 
 const STATIC_MANIFEST = {
   fps: 24,
@@ -12,7 +12,8 @@ const STATIC_MANIFEST = {
   }
 };
 
-const WARM_HORIZON_SHEETS = 20;
+const WARM_HORIZON_SHEETS = 152;
+const DEBUG = typeof location !== "undefined" && new URLSearchParams(location.search).has("debug");
 
 function closeBitmap(bitmap) {
   if (!bitmap) return;
@@ -262,8 +263,13 @@ export class FramePlayer {
     this.onError = onError;
     this.onProgress = onProgress;
     this.frame = -1;
+    this.lastBlend = 0;
     this.lastTargetIndex = 0;
+    this.scrollDir = 1;
+    this._focusSheet = -1;
+    this._focusDir = 0;
     this.pendingJump = null;
+    this.pendingBlend = 0;
     this.ready = false;
     this.closed = false;
     this.warmedHttp = new Set();
@@ -275,7 +281,7 @@ export class FramePlayer {
     };
     this._onContextRestored = () => {
       if (!this.closed && this.frame >= 0 && this.store) {
-        this.drawFrame(this.frame, true);
+        this.drawFrame(this.frame, true, this.lastBlend);
       }
     };
     this.canvas.addEventListener("contextlost", this._onContextLost);
@@ -320,7 +326,7 @@ export class FramePlayer {
         activeConcurrency,
         () => this.onSheet(),
       );
-      this.canvas.dataset.maxCacheSheets = String(maxCacheSheets);
+      if (DEBUG) this.canvas.dataset.maxCacheSheets = String(maxCacheSheets);
       this.resize();
 
       // Golden Runway Buffer: pre-decode initial sheets fitting safely within GPU budget
@@ -363,7 +369,7 @@ export class FramePlayer {
       this.onProgress?.(1, "");
       this.onReady?.({ duration: this.duration, fps: this.fps });
 
-      // Warm only a bounded horizon ahead into browser HTTP cache (gentle on cellular data)
+      // Warm full film into browser HTTP cache with 2 parallel workers on fast connections
       this.startHttpWarmStream();
     } catch (error) {
       this.fail(error);
@@ -380,7 +386,7 @@ export class FramePlayer {
     const worker = async () => {
       while (!this.closed) {
         if (document.hidden || (this.store && this.store.loading.size > 0)) {
-          await new Promise((r) => setTimeout(r, 200));
+          await new Promise((r) => setTimeout(r, 150));
           continue;
         }
         const focus = this.store ? this.store.lastFocusSheet : 0;
@@ -393,10 +399,15 @@ export class FramePlayer {
           }
         }
         if (nextIdx === -1) {
-          // Wait quietly until user scrolls closer to un-warmed sheets
-          await new Promise((r) => setTimeout(r, 500));
-          continue;
+          // Wrap around if user started partway or wait when all sheets are warmed
+          for (let i = 0; i < total; i++) {
+            if (!this.warmedHttp.has(i) && !this.store?.cache.has(i)) {
+              nextIdx = i;
+              break;
+            }
+          }
         }
+        if (nextIdx === -1) break;
         this.warmedHttp.add(nextIdx);
         const ctrl = new AbortController();
         const timer = setTimeout(() => ctrl.abort(), 12000);
@@ -412,15 +423,16 @@ export class FramePlayer {
         } finally {
           clearTimeout(timer);
         }
-        await new Promise((r) => setTimeout(r, 40));
+        await new Promise((r) => setTimeout(r, 20));
       }
     };
+    worker();
     worker();
   }
 
   trimForBackground() {
     this.store?.trimToMinimal(3);
-    if (this.store) {
+    if (DEBUG && this.store) {
       this.canvas.dataset.cachedSheets = String(this.store.cache.size);
     }
   }
@@ -431,7 +443,7 @@ export class FramePlayer {
     }
     if (this.pendingJump !== null) {
       const index = Math.round(this.pendingJump * this.fps);
-      if (this.drawFrame(index)) {
+      if (this.drawFrame(index, false, this.pendingBlend || 0)) {
         this.pendingJump = null;
       }
     }
@@ -486,7 +498,7 @@ export class FramePlayer {
     this.drawHeight = this.height;
     this.context.imageSmoothingEnabled = true;
     this.context.imageSmoothingQuality = isMobile ? "medium" : "high";
-    if (this.frame >= 0 && this.store) this.drawFrame(this.frame, true);
+    if (this.frame >= 0 && this.store) this.drawFrame(this.frame, true, this.lastBlend);
     else this.drawPoster();
   }
 
@@ -510,9 +522,9 @@ export class FramePlayer {
     );
   }
 
-  drawFrame(index, force = false) {
+  drawFrame(index, force = false, blend = 0) {
     if (!this.context || !this.store || this.closed) return false;
-    if (!force && index === this.frame) return true;
+    if (!force && index === this.frame && blend === this.lastBlend) return true;
     const targetSheet = Math.floor(index / this.perSheet);
 
     let sheetToDraw = targetSheet;
@@ -530,23 +542,36 @@ export class FramePlayer {
     if (!bitmap) return false;
 
     try {
-      this.drawImage(
-        bitmap,
-        (cell % this.columns) * this.info.width,
-        Math.floor(cell / this.columns) * this.info.height,
-        this.info.width,
-        this.info.height,
-      );
+      const sw = this.info.width, sh = this.info.height;
+      this.drawImage(bitmap, (cell % this.columns) * sw, Math.floor(cell / this.columns) * sh, sw, sh);
+      let drawnBlend = 0;
+      if (blend > 0 && sheetToDraw === targetSheet && index + 1 < this.info.count) {
+        const nBitmap = this.store.cache.get(Math.floor((index + 1) / this.perSheet));
+        if (nBitmap) {
+          const nCell = (index + 1) % this.perSheet;
+          this.context.globalAlpha = blend;
+          try {
+            this.drawImage(nBitmap, (nCell % this.columns) * sw, Math.floor(nCell / this.columns) * sh, sw, sh);
+            drawnBlend = blend;
+          } finally {
+            this.context.globalAlpha = 1;
+          }
+        }
+      }
+      this.lastBlend = drawnBlend;
     } catch {
+      this.context.globalAlpha = 1;
       this.store.invalidate(sheetToDraw);
       return false;
     }
 
     const actualDrawnFrame = sheetToDraw * this.perSheet + cell;
     this.frame = actualDrawnFrame;
-    this.canvas.dataset.frame = String(actualDrawnFrame);
-    this.canvas.dataset.time = String(actualDrawnFrame / this.fps);
-    this.canvas.dataset.cachedSheets = String(this.store.cache.size);
+    if (DEBUG) {
+      this.canvas.dataset.frame = String(actualDrawnFrame);
+      this.canvas.dataset.time = String(actualDrawnFrame / this.fps);
+      this.canvas.dataset.cachedSheets = String(this.store.cache.size);
+    }
     if (this.status) this.status.textContent = "";
     this.onFrame?.(actualDrawnFrame / this.fps);
 
@@ -556,15 +581,27 @@ export class FramePlayer {
   scrubTo(time) {
     if (!this.store || this.closed) return;
     const target = Math.max(0, Math.min(this.end, time));
-    const index = Math.round(target * this.fps);
+    const q = Math.round(target * this.fps * 4);
+    const index = Math.min(this.info.count - 1, q >> 2);
+    const blend = (q & 3) / 4;
+    if (index !== this.lastTargetIndex) {
+      this.scrollDir = index > this.lastTargetIndex ? 1 : -1;
+      this.lastTargetIndex = index;
+    }
+    const dir = this.scrollDir || 1;
     const sheet = Math.floor(index / this.perSheet);
-    const dir = index >= (this.lastTargetIndex ?? 0) ? 1 : -1;
-    this.lastTargetIndex = index;
-    this.store.focus(sheet, dir);
-    if (this.drawFrame(index)) {
+    if (sheet !== this._focusSheet || dir !== this._focusDir) {
+      this._focusSheet = sheet;
+      this._focusDir = dir;
+      this.store.focus(sheet, dir);
+    } else {
+      this.store.pump();
+    }
+    if (this.drawFrame(index, false, blend)) {
       this.pendingJump = null;
     } else {
       this.pendingJump = target;
+      this.pendingBlend = blend;
     }
   }
 

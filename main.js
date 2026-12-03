@@ -1,6 +1,6 @@
-import { events } from "./wedding.js?v=8.8";
-import { FRAMES_BASE, POSTER } from "./demo-config.js?v=8.8";
-import { FramePlayer } from "./frame-player.js?v=8.8";
+import { events } from "./wedding.js?v=8.9";
+import { FRAMES_BASE, POSTER } from "./demo-config.js?v=8.9";
+import { FramePlayer } from "./frame-player.js?v=8.9";
 
 const $ = selector => document.querySelector(selector);
 const canvas = $("#journey-video");
@@ -31,6 +31,13 @@ let player;
 let lastHeroTransform = "";
 let lastProgressScale = "";
 let safetyTimer = 0;
+let maxScroll = 1;
+
+function computeMaxScroll() {
+  const probe = document.getElementById("lvh-probe");
+  const largeVh = (probe && probe.offsetHeight) || innerHeight;
+  maxScroll = Math.max(1, journey.offsetHeight - Math.max(largeVh, innerHeight));
+}
 
 function updateHeroDepth(time) {
   if (staticMode) {
@@ -119,6 +126,7 @@ function measure() {
   }
   stageWidth = sw;
   stageHeight = sh;
+  computeMaxScroll();
   player?.resize();
   updateHeroDepth(presented);
 }
@@ -145,9 +153,11 @@ function inputAllowed(event) {
 // -------------------------------------------------------------
 // HIGH-PERFORMANCE BUTTER-SMOOTH KINETIC SCROLLER (60FPS / 120FPS)
 // -------------------------------------------------------------
+const SMOOTH_TAU = 0.085;
 let targetTime = 0;
 let smoothTime = 0;
 let isLoopRunning = false;
+let lastTick = 0;
 
 function updateTargetScroll() {
   const currentScroll = window.scrollY || window.pageYOffset || document.documentElement.scrollTop;
@@ -156,7 +166,6 @@ function updateTargetScroll() {
   }
   if (!player?.ready || staticMode) return;
 
-  const maxScroll = Math.max(1, journey.offsetHeight - innerHeight);
   const progress = Math.min(1, Math.max(0, currentScroll / maxScroll));
   targetTime = progress * (duration - FRAME);
 
@@ -166,30 +175,35 @@ function updateTargetScroll() {
   }
 }
 
-function kineticLoop() {
+function kineticLoop(now) {
   if (!player?.ready || staticMode || document.hidden) {
     isLoopRunning = false;
+    lastTick = 0;
     return;
   }
 
   try {
+    const dt = lastTick ? Math.min(0.05, (now - lastTick) / 1000) : 1 / 60;
+    lastTick = now;
     const diff = targetTime - smoothTime;
-    if (Math.abs(diff) < 0.0006) {
+    if (Math.abs(diff) < 0.002) {
       smoothTime = targetTime;
       presented = smoothTime;
       player.scrubTo(smoothTime);
       updateChapter(smoothTime);
       isLoopRunning = false;
+      lastTick = 0;
       return;
     }
 
-    smoothTime += diff * 0.22;
+    smoothTime += diff * (1 - Math.exp(-dt / SMOOTH_TAU));
     presented = smoothTime;
     player.scrubTo(smoothTime);
     updateChapter(smoothTime);
     requestAnimationFrame(kineticLoop);
   } catch {
     isLoopRunning = false;
+    lastTick = 0;
   }
 }
 
@@ -206,7 +220,6 @@ function goToChapter(index) {
     return;
   }
   startAudio();
-  const maxScroll = Math.max(1, journey.offsetHeight - innerHeight);
   const targetTime = index >= copies.length || index === 0 ? 0 : starts[index] + 0.1;
   const targetScroll = Math.round((targetTime / (duration - FRAME)) * maxScroll);
   window.scrollTo({ top: targetScroll, behavior: "smooth" });
@@ -251,7 +264,7 @@ function loadFilm() {
     },
     onFrame(time) {
       presented = time;
-      updateChapter(time);
+      if (!isLoopRunning) updateChapter(time);
     },
     onReady(film) {
       duration = film.duration;

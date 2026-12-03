@@ -162,7 +162,6 @@ button:focus-visible, a:focus-visible, summary:focus-visible { outline: 2px soli
   pointer-events: none;
   image-rendering: -webkit-optimize-contrast;
   image-rendering: high-quality;
-  filter: contrast(1.06) brightness(1.03) saturate(1.10);
 }
 
 /* Luxury Cinema Vignette Scrim */
@@ -326,11 +325,9 @@ button:focus-visible, a:focus-visible, summary:focus-visible { outline: 2px soli
   text-transform: uppercase;
   color: var(--gold-bright);
   border: 1px solid rgba(212, 174, 109, 0.4);
-  background: rgba(22, 18, 14, 0.55);
+  background: rgba(22, 18, 14, 0.8);
   padding: 7px 15px;
   border-radius: 20px;
-  backdrop-filter: blur(8px);
-  -webkit-backdrop-filter: blur(8px);
   transition: all 0.3s ease;
 }
 .header-link:hover {
@@ -793,7 +790,7 @@ button:focus-visible, a:focus-visible, summary:focus-visible { outline: 2px soli
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  background: rgba(20, 17, 13, 0.65);
+  background: rgba(20, 17, 13, 0.8);
   border: 1px solid rgba(212, 174, 109, 0.35);
   color: var(--gold-bright);
   padding: 6px 14px;
@@ -801,8 +798,6 @@ button:focus-visible, a:focus-visible, summary:focus-visible { outline: 2px soli
   font: 600 10px var(--sans);
   letter-spacing: .12em;
   text-transform: uppercase;
-  backdrop-filter: blur(8px);
-  -webkit-backdrop-filter: blur(8px);
   transition: all 0.3s ease;
   animation: pulseCue 2.4s ease-in-out infinite;
 }

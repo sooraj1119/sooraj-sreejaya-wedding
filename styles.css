@@ -162,7 +162,6 @@ button:focus-visible, a:focus-visible, summary:focus-visible { outline: 2px soli
   pointer-events: none;
   image-rendering: -webkit-optimize-contrast;
   image-rendering: high-quality;
-  filter: contrast(1.04) brightness(1.02) saturate(1.08);
 }
 
 /* Vignette Scrim */
@@ -229,9 +228,7 @@ button:focus-visible, a:focus-visible, summary:focus-visible { outline: 2px soli
   padding: 6px 14px;
   border: 1px solid rgba(208, 176, 122, 0.45);
   border-radius: 20px;
-  background: rgba(26, 24, 20, 0.65);
-  backdrop-filter: blur(8px);
-  -webkit-backdrop-filter: blur(8px);
+  background: rgba(26, 24, 20, 0.8);
   transition: all 0.3s ease;
 }
 .header-link span { color: var(--gold); }
