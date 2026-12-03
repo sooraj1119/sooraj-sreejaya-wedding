@@ -1,7 +1,7 @@
 ﻿window.__filmBooted = true;
-import { events } from "./wedding.js?v=9.5";
-import { FRAMES_BASE, POSTER } from "./demo-config.js?v=9.5";
-import { FramePlayer } from "./frame-player.js?v=9.5";
+import { events } from "./wedding.js?v=9.6";
+import { FRAMES_BASE, POSTER } from "./demo-config.js?v=9.6";
+import { FramePlayer } from "./frame-player.js?v=9.6";
 
 const $ = selector => document.querySelector(selector);
 const canvas = $("#journey-video");
