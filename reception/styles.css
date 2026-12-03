@@ -1399,6 +1399,7 @@ dialog::backdrop {
   flex-direction: column;
   align-items: center;
   width: 100%;
+  will-change: transform;
   max-width: 680px;
   background: radial-gradient(ellipse 85% 75% at 50% 42%, rgba(255, 252, 246, 0.68) 0%, rgba(255, 252, 246, 0.42) 55%, rgba(255, 252, 246, 0.0) 100%) !important;
   border-radius: 32px !important;

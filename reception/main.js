@@ -1,6 +1,7 @@
-﻿import { events } from "./wedding.js?v=8.9";
-import { FRAMES_BASE, POSTER } from "./demo-config.js?v=8.9";
-import { FramePlayer } from "./frame-player.js?v=8.9";
+﻿window.__filmBooted = true;
+import { events } from "./wedding.js?v=9.0";
+import { FRAMES_BASE, POSTER } from "./demo-config.js?v=9.0";
+import { FramePlayer } from "./frame-player.js?v=9.0";
 
 const $ = selector => document.querySelector(selector);
 const canvas = $("#journey-video");
@@ -41,6 +42,8 @@ let activeChapter = -1;
 let staticMode = false;
 let filmReady = false;
 let player;
+let lastHeroTransform = "";
+let safetyTimer = 0;
 let maxScroll = 1;
 
 function computeMaxScroll() {
@@ -52,11 +55,19 @@ function computeMaxScroll() {
 function updateHeroDepth(time) {
   if (staticMode) {
     if (hero) hero.style.clipPath = "none";
-    if (heroContent) heroContent.style.transform = "none";
+    if (heroContent && lastHeroTransform !== "none") {
+      heroContent.style.transform = "none";
+      lastHeroTransform = "none";
+    }
     return;
   }
+  if (time >= (starts[1] || 5.2)) return;
   const depth = clamp(time / 5, 0, 1);
-  if (heroContent) heroContent.style.transform = `translateY(${-depth * 18}px) scale(${1 - depth * 0.05})`;
+  const nextTransform = `translate3d(0, ${(-depth * 18).toFixed(1)}px, 0) scale(${(1 - depth * 0.05).toFixed(4)})`;
+  if (heroContent && nextTransform !== lastHeroTransform) {
+    heroContent.style.transform = nextTransform;
+    lastHeroTransform = nextTransform;
+  }
 }
 
 // Discrete non-overlapping chapter timeline windows for 20.0s celebration video (3 Chapters)
@@ -136,6 +147,7 @@ function setLoadProgress(ratio, label) {
 }
 
 function finishLoader() {
+  clearTimeout(safetyTimer);
   filmReady = true;
   loader?.classList.add("is-done");
   loader?.setAttribute("aria-busy", "false");
@@ -155,10 +167,12 @@ let targetTime = 0;
 let smoothTime = 0;
 let isLoopRunning = false;
 let lastTick = 0;
+let scrollAudioTried = false;
 
 function updateTargetScroll() {
   const currentScroll = window.scrollY || window.pageYOffset || document.documentElement.scrollTop;
-  if (currentScroll > 10) {
+  if (currentScroll > 10 && !scrollAudioTried) {
+    scrollAudioTried = true;
     startAudio();
   }
   const progress = Math.min(1, Math.max(0, currentScroll / maxScroll));
@@ -243,6 +257,16 @@ window.addEventListener("keydown", event => {
   }
 });
 
+function enterStaticMode() {
+  staticMode = true;
+  filmReady = true;
+  document.documentElement.classList.add("static-journey");
+  finishLoader();
+  if (status) status.textContent = "The film couldn't load. Open the celebrations for details.";
+  activeChapter = -1;
+  updateChapter(0);
+}
+
 function loadFilm() {
   player?.dispose();
   filmReady = false;
@@ -274,16 +298,22 @@ function loadFilm() {
       updateChapter(smoothTime);
     },
     onError() {
-      staticMode = true;
-      filmReady = true;
-      document.documentElement.classList.add("static-journey");
-      finishLoader();
-      status.textContent = "The film couldn't load. Open the celebrations for details.";
-      activeChapter = -1;
-      updateChapter(0);
+      enterStaticMode();
     },
   });
   measure();
+  clearTimeout(safetyTimer);
+  safetyTimer = setTimeout(() => {
+    if (!filmReady) {
+      if (player?.ready) {
+        finishLoader();
+        updateTargetScroll();
+      } else {
+        enterStaticMode();
+      }
+    }
+  }, 11000);
+
   if (!staticMode) {
     status.textContent = "Preparing your journey...";
     player.load();
@@ -294,8 +324,12 @@ function loadFilm() {
 }
 
 motionPreference.addEventListener("change", loadFilm);
-connection?.addEventListener("change", () => { if (connection.saveData) loadFilm(); });
-loadFilm();
+connection?.addEventListener("change", () => { if (connection.saveData && !filmReady) loadFilm(); });
+try {
+  loadFilm();
+} catch {
+  enterStaticMode();
+}
 
 // -------------------------------------------------------------
 // AMBIENT ROSE PETALS & GOLDEN SPARKLES SHOWER
@@ -688,8 +722,9 @@ if (form) {
               "Content-Type": "text/plain;charset=utf-8",
             },
             body: JSON.stringify(payload),
-          }).catch((err) => {
+          }).then(() => true).catch((err) => {
             console.warn("Google Sheet Webhook error:", err);
+            return false;
           })
         );
       }
@@ -703,8 +738,9 @@ if (form) {
             Accept: "application/json",
           },
           body: JSON.stringify(payload),
-        }).catch((err) => {
+        }).then((res) => res.ok).catch((err) => {
           console.warn("FormSubmit fetch error:", err);
+          return false;
         })
       );
 
@@ -717,15 +753,19 @@ if (form) {
             Accept: "application/json",
           },
           body: JSON.stringify(payload),
-        }).catch((err) => {
+        }).then((res) => res.ok).catch((err) => {
           console.warn("FormSubmit Sreejaya fetch error:", err);
+          return false;
         })
       );
 
+      const safeName = values.name.replace(/[&<>'"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', "'": '&#39;', '"': '&quot;' }[c]));
       try {
-        await Promise.allSettled(dispatchPromises);
+        const results = await Promise.all(dispatchPromises);
+        if (!results.some(Boolean)) {
+          throw new Error("All RSVP endpoints failed");
+        }
 
-        const safeName = values.name.replace(/[&<>'"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', "'": '&#39;', '"': '&quot;' }[c]));
         if (statusEl) {
           statusEl.style.color = "#74d88e";
           statusEl.innerHTML = `✓ Thank you, <strong>${safeName}</strong>! Your RSVP has been confirmed and recorded for Sooraj &amp; Sreejaya.`;
@@ -739,7 +779,7 @@ if (form) {
         const mailtoUrl = `mailto:sooraj1119@gmail.com,srijayalaxman@gmail.com?subject=${encodeURIComponent(payload._subject)}&body=${encodeURIComponent(`Guest Name: ${values.name}\nAttendance: ${attendingText}\nGuests: ${guestsCount}\nContact: ${values.contact || 'N/A'}\nBlessings: ${values.message}`)}`;
         if (statusEl) {
           statusEl.style.color = "#d4ae6d";
-          statusEl.innerHTML = `Thank you, ${values.name}! Your RSVP is saved.<br><a href="${mailtoUrl}" style="color: #d4ae6d; text-decoration: underline; font-weight: 600;">Click here to send email directly</a>.`;
+          statusEl.innerHTML = `Could not send automatically right now — thank you, ${safeName}! Your note is saved on this device.<br><a href="${mailtoUrl}" style="color: #d4ae6d; text-decoration: underline; font-weight: 600;">Click here to send email directly</a>.`;
         }
         if (submitBtn) {
           submitBtn.disabled = false;
@@ -909,12 +949,6 @@ window.addEventListener("pageshow", (e) => {
   if (!document.hidden && document.visibilityState === "visible") handlePageVisible();
 });
 
-// 3. Window blur / focus (Control Center, Notification tray)
-window.addEventListener("blur", handlePageHidden);
-window.addEventListener("focus", () => {
-  if (!document.hidden && document.visibilityState === "visible") handlePageVisible();
-});
-
 if (musicToggle) {
   musicToggle.addEventListener("click", (e) => {
     e.stopPropagation();
@@ -929,13 +963,17 @@ function onFirstInteraction() {
 }
 
 window.addEventListener("pointerdown", onFirstInteraction, { passive: true });
+window.addEventListener("pointerup", onFirstInteraction, { passive: true });
 window.addEventListener("click", onFirstInteraction, { passive: true });
 window.addEventListener("touchstart", onFirstInteraction, { passive: true });
+window.addEventListener("touchend", onFirstInteraction, { passive: true });
 
 function removeGlobalAudioTriggers() {
   window.removeEventListener("pointerdown", onFirstInteraction);
+  window.removeEventListener("pointerup", onFirstInteraction);
   window.removeEventListener("click", onFirstInteraction);
   window.removeEventListener("touchstart", onFirstInteraction);
+  window.removeEventListener("touchend", onFirstInteraction);
 }
 
 if (audioPrompt) {

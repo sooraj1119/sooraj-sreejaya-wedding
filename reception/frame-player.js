@@ -269,10 +269,12 @@ export class FramePlayer {
     this._focusSheet = -1;
     this._focusDir = 0;
     this.pendingJump = null;
+    this.pendingIndex = null;
     this.pendingBlend = 0;
     this.ready = false;
     this.closed = false;
     this.warmedHttp = new Set();
+    this.warmFails = new Map();
     this.lastCanvasW = 0;
     this.lastCanvasH = 0;
 
@@ -411,17 +413,21 @@ export class FramePlayer {
         this.warmedHttp.add(nextIdx);
         const ctrl = new AbortController();
         const timer = setTimeout(() => ctrl.abort(), 12000);
+        let ok = false;
         try {
           const resp = await fetch(this.store.sheetUrl(nextIdx), { signal: ctrl.signal });
           if (resp.ok) {
             await resp.arrayBuffer();
-          } else {
-            this.warmedHttp.delete(nextIdx);
+            ok = true;
           }
-        } catch {
-          this.warmedHttp.delete(nextIdx);
-        } finally {
+        } catch {} finally {
           clearTimeout(timer);
+        }
+        if (!ok) {
+          const n = (this.warmFails.get(nextIdx) || 0) + 1;
+          this.warmFails.set(nextIdx, n);
+          if (n < 3) this.warmedHttp.delete(nextIdx);
+          await new Promise((r) => setTimeout(r, 1500 * n));
         }
         await new Promise((r) => setTimeout(r, 20));
       }
@@ -442,9 +448,10 @@ export class FramePlayer {
       this.drawFrame(0);
     }
     if (this.pendingJump !== null) {
-      const index = Math.round(this.pendingJump * this.fps);
+      const index = this.pendingIndex ?? Math.round(this.pendingJump * this.fps);
       if (this.drawFrame(index, false, this.pendingBlend || 0)) {
         this.pendingJump = null;
+        this.pendingIndex = null;
       }
     }
   }
@@ -599,8 +606,10 @@ export class FramePlayer {
     }
     if (this.drawFrame(index, false, blend)) {
       this.pendingJump = null;
+      this.pendingIndex = null;
     } else {
       this.pendingJump = target;
+      this.pendingIndex = index;
       this.pendingBlend = blend;
     }
   }

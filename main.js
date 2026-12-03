@@ -1,6 +1,7 @@
-import { events } from "./wedding.js?v=8.9";
-import { FRAMES_BASE, POSTER } from "./demo-config.js?v=8.9";
-import { FramePlayer } from "./frame-player.js?v=8.9";
+window.__filmBooted = true;
+import { events } from "./wedding.js?v=9.0";
+import { FRAMES_BASE, POSTER } from "./demo-config.js?v=9.0";
+import { FramePlayer } from "./frame-player.js?v=9.0";
 
 const $ = selector => document.querySelector(selector);
 const canvas = $("#journey-video");
@@ -139,6 +140,7 @@ function setLoadProgress(ratio, label) {
 }
 
 function finishLoader() {
+  clearTimeout(safetyTimer);
   filmReady = true;
   loader?.classList.add("is-done");
   loader?.setAttribute("aria-busy", "false");
@@ -158,10 +160,12 @@ let targetTime = 0;
 let smoothTime = 0;
 let isLoopRunning = false;
 let lastTick = 0;
+let scrollAudioTried = false;
 
 function updateTargetScroll() {
   const currentScroll = window.scrollY || window.pageYOffset || document.documentElement.scrollTop;
-  if (currentScroll > 10) {
+  if (currentScroll > 10 && !scrollAudioTried) {
+    scrollAudioTried = true;
     startAudio();
   }
   if (!player?.ready || staticMode) return;
@@ -244,6 +248,16 @@ window.addEventListener("keydown", event => {
   }
 });
 
+function enterStaticMode() {
+  staticMode = true;
+  filmReady = true;
+  document.documentElement.classList.add("static-journey");
+  finishLoader();
+  if (status) status.textContent = "The film couldn't load. Open the celebrations for details.";
+  activeChapter = -1;
+  updateChapter(0);
+}
+
 function loadFilm() {
   player?.dispose();
   filmReady = false;
@@ -272,23 +286,21 @@ function loadFilm() {
       updateTargetScroll();
     },
     onError() {
-      staticMode = true;
-      filmReady = true;
-      document.documentElement.classList.add("static-journey");
-      finishLoader();
-      status.textContent = "The film couldn't load. Open the celebrations for details.";
-      activeChapter = -1;
-      updateChapter(0);
+      enterStaticMode();
     },
   });
   measure();
   clearTimeout(safetyTimer);
   safetyTimer = setTimeout(() => {
     if (!filmReady) {
-      finishLoader();
-      updateTargetScroll();
+      if (player?.ready) {
+        finishLoader();
+        updateTargetScroll();
+      } else {
+        enterStaticMode();
+      }
     }
-  }, 3800);
+  }, 11000);
 
   if (!staticMode) {
     status.textContent = "Preparing your journey…";
@@ -301,7 +313,11 @@ function loadFilm() {
 
 motionPreference.addEventListener("change", loadFilm);
 connection?.addEventListener("change", () => { if (connection.saveData && !filmReady) loadFilm(); });
-loadFilm();
+try {
+  loadFilm();
+} catch {
+  enterStaticMode();
+}
 
 // -------------------------------------------------------------
 // EVENT COPY & ICALENDAR (SOORAJ & SREEJAYA)
@@ -535,8 +551,9 @@ if (form) {
             "Content-Type": "text/plain;charset=utf-8",
           },
           body: JSON.stringify(payload),
-        }).catch((err) => {
+        }).then(() => true).catch((err) => {
           console.warn("Google Sheet Webhook error:", err);
+          return false;
         })
       );
     }
@@ -550,17 +567,22 @@ if (form) {
           "Accept": "application/json",
         },
         body: JSON.stringify(payload),
-      }).catch((err) => {
+      }).then((res) => res.ok).catch((err) => {
         console.warn("FormSubmit dispatch error:", err);
+        return false;
       })
     );
 
+    const safeName = values.name.replace(/[&<>'"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", "'": "&#39;", '"': "&quot;" }[c]));
     try {
-      await Promise.allSettled(dispatchPromises);
+      const results = await Promise.all(dispatchPromises);
+      if (!results.some(Boolean)) {
+        throw new Error("All RSVP endpoints failed");
+      }
 
       if (statusEl) {
         statusEl.style.color = "#2d6a4f";
-        statusEl.innerHTML = `<strong>Thank you, ${values.name}!</strong><br />Your RSVP has been confirmed and recorded for Sooraj &amp; Sreejaya.`;
+        statusEl.innerHTML = `<strong>Thank you, ${safeName}!</strong><br />Your RSVP has been confirmed and recorded for Sooraj &amp; Sreejaya.`;
       }
       if (submitBtn) {
         submitBtn.disabled = false;
@@ -577,7 +599,7 @@ if (form) {
           }\nBlessings: ${values.message}`
         )}`;
         statusEl.style.color = "#856b45";
-        statusEl.innerHTML = `Thank you, ${values.name}! Your RSVP is saved.<br /><a href="${mailtoUrl}" style="color: #8c734b; text-decoration: underline; font-weight: 600;">Click here to send an email to srijayalaxman@gmail.com directly</a>.`;
+        statusEl.innerHTML = `Could not send automatically right now — thank you, ${safeName}! Your note is saved on this device.<br /><a href="${mailtoUrl}" style="color: #8c734b; text-decoration: underline; font-weight: 600;">Click here to send an email to srijayalaxman@gmail.com directly</a>.`;
       }
       if (submitBtn) {
         submitBtn.disabled = false;
@@ -708,11 +730,6 @@ window.addEventListener("pageshow", () => {
   if (!document.hidden && document.visibilityState === "visible") handlePageVisible();
 });
 
-window.addEventListener("blur", handlePageHidden);
-window.addEventListener("focus", () => {
-  if (!document.hidden && document.visibilityState === "visible") handlePageVisible();
-});
-
 function onFirstInteraction() {
   if (!userPaused && !isAppBackgrounded && !document.hidden) {
     startAudio();
@@ -720,13 +737,17 @@ function onFirstInteraction() {
 }
 
 window.addEventListener("pointerdown", onFirstInteraction, { passive: true });
+window.addEventListener("pointerup", onFirstInteraction, { passive: true });
 window.addEventListener("click", onFirstInteraction, { passive: true });
 window.addEventListener("touchstart", onFirstInteraction, { passive: true });
+window.addEventListener("touchend", onFirstInteraction, { passive: true });
 
 function removeGlobalAudioTriggers() {
   window.removeEventListener("pointerdown", onFirstInteraction);
+  window.removeEventListener("pointerup", onFirstInteraction);
   window.removeEventListener("click", onFirstInteraction);
   window.removeEventListener("touchstart", onFirstInteraction);
+  window.removeEventListener("touchend", onFirstInteraction);
 }
 
 if (audioPrompt) {
