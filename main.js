@@ -50,12 +50,15 @@ function updateHeroDepth(time) {
 }
 
 function updateChapter(time) {
-  const index = staticMode
-    ? 0
-    : Math.max(
-        0,
-        starts.findLastIndex((start) => time >= start),
-      );
+  let index = 0;
+  if (!staticMode) {
+    for (let i = starts.length - 1; i >= 0; i--) {
+      if (time >= starts[i]) {
+        index = i;
+        break;
+      }
+    }
+  }
   if (index !== activeChapter) {
     copies.forEach((copy, i) => {
       copy.classList.toggle("is-active", i === index);
@@ -194,7 +197,7 @@ function kineticLoop() {
 window.addEventListener('scroll', updateTargetScroll, { passive: true });
 window.addEventListener('resize', measure, { passive: true });
 window.addEventListener('pageshow', measure);
-new ResizeObserver(measure).observe(stage);
+if (typeof ResizeObserver !== "undefined") new ResizeObserver(measure).observe(stage);
 
 function goToChapter(index) {
   if (staticMode) {
@@ -332,11 +335,11 @@ if (list) {
 }
 
 const escapeICS = (s) =>
-  s
-    .replaceAll("\\", "\\\\")
-    .replaceAll("\n", "\\n")
-    .replaceAll(",", "\\,")
-    .replaceAll(";", "\\;");
+  String(s)
+    .replace(/\\/g, "\\\\")
+    .replace(/\n/g, "\\n")
+    .replace(/,/g, "\\,")
+    .replace(/;/g, "\\;");
 const utcStamp = (date) =>
   new Date(date)
     .toISOString()

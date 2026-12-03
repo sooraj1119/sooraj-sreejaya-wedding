@@ -45,7 +45,7 @@ class FrameSheets {
   }
 
   sheetUrl(index) {
-    return `${this.framesBase}/${this.variant}/${String(index).padStart(3, "0")}.webp?v=8.8`;
+    return `${this.framesBase}/${this.variant}/${String(index).padStart(3, "0")}.webp?v=8.7`;
   }
 
   async fetchBlob(index, timeoutMs = 12000) {
@@ -334,7 +334,7 @@ export class FramePlayer {
           this.warmedHttp.add(i);
         } catch {}
         warmed += 1;
-        this.onProgress?.(0.1 + (warmed / warmCount) * 0.9, "Preparing your journey...");
+        if (!this.ready && !this.closed) this.onProgress?.(0.1 + (warmed / warmCount) * 0.9, "Preparing your journey...");
       });
 
       await Promise.race([
@@ -356,6 +356,8 @@ export class FramePlayer {
         return this.fail(new Error("First frames unavailable"));
       }
 
+      this.lastCanvasW = this.lastCanvasH = 0;
+      this.resize();
       this.drawFrame(0, true);
       this.ready = true;
       this.onProgress?.(1, "");
