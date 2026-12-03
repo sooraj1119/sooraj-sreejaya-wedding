@@ -1,6 +1,6 @@
-import { events } from "./wedding.js?v=8.7";
-import { FRAMES_BASE, POSTER } from "./demo-config.js?v=8.7";
-import { FramePlayer } from "./frame-player.js?v=8.7";
+import { events } from "./wedding.js?v=8.8";
+import { FRAMES_BASE, POSTER } from "./demo-config.js?v=8.8";
+import { FramePlayer } from "./frame-player.js?v=8.8";
 
 const $ = selector => document.querySelector(selector);
 const canvas = $("#journey-video");
@@ -19,7 +19,6 @@ const connection = navigator.connection;
 const clamp = (value, min, max) => Math.min(Math.max(value, min), max);
 const FPS = 24;
 const FRAME = 1 / FPS;
-const hero = $(".hero-depth");
 const heroContent = $(".hero-content");
 let stageWidth = 0;
 let stageHeight = 0;
