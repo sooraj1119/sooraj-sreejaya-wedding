@@ -7,7 +7,7 @@ const STATIC_MANIFEST = {
   columns: 3,
   rows: 2,
   variants: {
-    mobile: { width: 640, height: 360, count: 480, sheets: 80 },
+    mobile: { width: 512, height: 288, count: 480, sheets: 80 },
     desktop: { width: 1280, height: 720, count: 480, sheets: 80 }
   }
 };
@@ -53,7 +53,8 @@ class FrameSheets {
   }
 
   sheetUrl(index) {
-    return `${this.framesBase}/${this.variant}/${String(index).padStart(3, "0")}.webp?v=8.7`;
+    const ver = this.variant === "mobile" ? "9.4" : "8.7";
+    return `${this.framesBase}/${this.variant}/${String(index).padStart(3, "0")}.webp?v=${ver}`;
   }
 
   async fetchBlob(index, timeoutMs = 12000, controller = new AbortController()) {
