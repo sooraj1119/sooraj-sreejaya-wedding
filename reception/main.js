@@ -1,7 +1,7 @@
 ﻿window.__filmBooted = true;
-import { events } from "./wedding.js?v=9.0";
-import { FRAMES_BASE, POSTER } from "./demo-config.js?v=9.0";
-import { FramePlayer } from "./frame-player.js?v=9.0";
+import { events } from "./wedding.js?v=9.1";
+import { FRAMES_BASE, POSTER } from "./demo-config.js?v=9.1";
+import { FramePlayer } from "./frame-player.js?v=9.1";
 
 const $ = selector => document.querySelector(selector);
 const canvas = $("#journey-video");
@@ -588,6 +588,12 @@ window.addEventListener("pagehide", (event) => {
 const dialog = $("#rsvp-dialog");
 const detailsDialog = $("#wedding-details");
 
+function safeRestoreScroll() {
+  if (!dialog?.open && !detailsDialog?.open) {
+    document.body.style.overflow = "";
+  }
+}
+
 function openDetails() {
   startAudio();
   detailsDialog.showModal();
@@ -601,9 +607,8 @@ document.querySelectorAll('a[href="#celebrations"], [data-open-celebrations], [d
   })
 );
 $("#close-details")?.addEventListener("click", () => detailsDialog.close());
-detailsDialog?.addEventListener("close", () => {
-  if (!dialog.open) document.body.style.overflow = "";
-});
+detailsDialog?.addEventListener("close", safeRestoreScroll);
+detailsDialog?.addEventListener("cancel", safeRestoreScroll);
 detailsDialog?.addEventListener("click", (event) => {
   if (event.target !== detailsDialog) return;
   const rect = detailsDialog.getBoundingClientRect();
@@ -650,9 +655,8 @@ document.querySelectorAll("#open-rsvp, [data-open-rsvp]").forEach((button) =>
 );
 
 $("#close-rsvp")?.addEventListener("click", () => dialog.close());
-dialog?.addEventListener("close", () => {
-  document.body.style.overflow = "";
-});
+dialog?.addEventListener("close", safeRestoreScroll);
+dialog?.addEventListener("cancel", safeRestoreScroll);
 dialog?.addEventListener("click", (event) => {
   if (event.target !== dialog) return;
   const rect = dialog.getBoundingClientRect();
@@ -932,6 +936,10 @@ function handlePageVisible() {
     startAudio();
   }
   wasPlayingBeforeHidden = false;
+  if (!document.hidden && !staticMode) {
+    measure();
+    updateTargetScroll();
+  }
 }
 
 // 1. W3C Page Visibility (Minimizing browser, locking phone, switching tabs/apps)

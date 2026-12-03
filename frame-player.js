@@ -36,11 +36,14 @@ class FrameSheets {
     this.cache = new Map();
     this.loading = new Set();
     this.inFlight = new Map();
+    this.abortControllers = new Map();
+    this.staleCancelled = new Set();
     this.retryCounts = new Map();
     this.backoffUntil = new Map();
     this.retryTimers = new Set();
     this.wanted = [];
     this.lastFocusSheet = 0;
+    this.lastFocusAt = 0;
     this.onLoad = onLoad;
     this.closed = false;
   }
@@ -49,8 +52,7 @@ class FrameSheets {
     return `${this.framesBase}/${this.variant}/${String(index).padStart(3, "0")}.webp?v=8.7`;
   }
 
-  async fetchBlob(index, timeoutMs = 12000) {
-    const controller = new AbortController();
+  async fetchBlob(index, timeoutMs = 12000, controller = new AbortController()) {
     const timer = setTimeout(() => controller.abort(), timeoutMs);
     try {
       const response = await fetch(this.sheetUrl(index), { signal: controller.signal });
@@ -98,10 +100,12 @@ class FrameSheets {
       return this.inFlight.get(index);
     }
 
+    const controller = new AbortController();
+    this.abortControllers.set(index, controller);
     const job = (async () => {
       let bitmap = null;
       try {
-        const blob = await this.fetchBlob(index, timeoutMs);
+        const blob = await this.fetchBlob(index, timeoutMs, controller);
         if (this.closed) return null;
 
         if ("createImageBitmap" in window) {
@@ -130,6 +134,7 @@ class FrameSheets {
         closeBitmap(bitmap);
         throw err;
       } finally {
+        this.abortControllers.delete(index);
         this.inFlight.delete(index);
       }
     })();
@@ -141,6 +146,7 @@ class FrameSheets {
   focus(sheet, direction = 1) {
     const dir = direction || 1;
     this.lastFocusSheet = sheet;
+    this.lastFocusAt = Date.now();
     const wanted = [];
 
     if (sheet >= 0 && sheet < this.info.sheets) {
@@ -184,22 +190,45 @@ class FrameSheets {
     }
   }
 
+  abortStaleLoading() {
+    let victim = -1;
+    let maxDist = -1;
+    for (const idx of this.loading) {
+      if (this.wanted.includes(idx)) continue;
+      const dist = Math.abs(idx - this.lastFocusSheet);
+      if (dist > Math.min(this.maxCacheSheets, 6) && dist > maxDist) {
+        maxDist = dist;
+        victim = idx;
+      }
+    }
+    if (victim === -1) return false;
+    this.staleCancelled.add(victim);
+    this.loading.delete(victim);
+    this.abortControllers.get(victim)?.abort();
+    return true;
+  }
+
   pump() {
     if (this.closed) return;
     const now = Date.now();
     for (const index of this.wanted) {
-      if (this.loading.size >= this.maxConcurrent) break;
       if (this.cache.has(index) || this.loading.has(index) || this.inFlight.has(index)) {
         continue;
       }
       const retries = this.retryCounts.get(index) || 0;
       if (retries >= 8) continue;
       if (now < (this.backoffUntil.get(index) || 0)) continue;
+      if (this.loading.size >= this.maxConcurrent && !this.abortStaleLoading()) {
+        break;
+      }
 
       this.loading.add(index);
       this.fetchAndDecode(index)
-        .catch(() => {
+        .catch((err) => {
           if (this.closed) return;
+          if (this.staleCancelled.delete(index) || err?.name === "AbortError") {
+            return;
+          }
           const n = (this.retryCounts.get(index) || 0) + 1;
           this.retryCounts.set(index, n);
           const delay = Math.min(15000, 1500 * n);
@@ -211,6 +240,7 @@ class FrameSheets {
           this.retryTimers.add(timer);
         })
         .finally(() => {
+          this.staleCancelled.delete(index);
           this.loading.delete(index);
           this.pump();
         });
@@ -230,6 +260,11 @@ class FrameSheets {
 
   dispose() {
     this.closed = true;
+    for (const ctrl of this.abortControllers.values()) {
+      ctrl.abort();
+    }
+    this.abortControllers.clear();
+    this.staleCancelled.clear();
     for (const timer of this.retryTimers) {
       clearTimeout(timer);
     }
@@ -387,7 +422,7 @@ export class FramePlayer {
     const total = this.info.sheets;
     const worker = async () => {
       while (!this.closed) {
-        if (document.hidden || (this.store && this.store.loading.size > 0)) {
+        if (document.hidden || (this.store && (this.store.loading.size > 0 || (Date.now() - this.store.lastFocusAt) < 350))) {
           await new Promise((r) => setTimeout(r, 150));
           continue;
         }
