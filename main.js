@@ -1,7 +1,7 @@
 window.__filmBooted = true;
-import { events } from "./wedding.js?v=9.1";
-import { FRAMES_BASE, POSTER } from "./demo-config.js?v=9.1";
-import { FramePlayer } from "./frame-player.js?v=9.1";
+import { events } from "./wedding.js?v=9.2";
+import { FRAMES_BASE, POSTER } from "./demo-config.js?v=9.2";
+import { FramePlayer } from "./frame-player.js?v=9.2";
 
 const $ = selector => document.querySelector(selector);
 const canvas = $("#journey-video");
@@ -12,6 +12,12 @@ const loader = $("#film-loader");
 const loaderFill = $("#film-loader-fill");
 const loaderLabel = $("#film-loader-label");
 const loaderPct = $("#film-loader-pct");
+const IS_TOUCH = typeof window !== "undefined" && (
+  ("ontouchstart" in window) ||
+  (navigator.maxTouchPoints > 0) ||
+  matchMedia("(pointer: coarse)").matches ||
+  window.innerWidth <= 768
+);
 const copies = [...document.querySelectorAll(".chapter-copy")];
 const chapterButtons = [...document.querySelectorAll("[data-chapter]")];
 const starts = copies.map(copy => Number(copy.dataset.start));
@@ -155,7 +161,7 @@ function inputAllowed(event) {
 // -------------------------------------------------------------
 // HIGH-PERFORMANCE BUTTER-SMOOTH KINETIC SCROLLER (60FPS / 120FPS)
 // -------------------------------------------------------------
-const SMOOTH_TAU = 0.085;
+const SMOOTH_TAU = IS_TOUCH ? 0.035 : 0.085;
 let targetTime = 0;
 let smoothTime = 0;
 let isLoopRunning = false;

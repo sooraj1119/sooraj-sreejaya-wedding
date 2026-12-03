@@ -12,7 +12,7 @@ const STATIC_MANIFEST = {
   }
 };
 
-const WARM_HORIZON_SHEETS = 152;
+const WARM_HORIZON_SHEETS = 24;
 const DEBUG = typeof location !== "undefined" && new URLSearchParams(location.search).has("debug");
 
 function closeBitmap(bitmap) {
@@ -341,6 +341,7 @@ export class FramePlayer {
       this.columns = STATIC_MANIFEST.columns;
 
       const isSmallOrTouch = typeof window !== "undefined" && (matchMedia("(pointer: coarse)").matches || window.innerWidth <= 900 || Math.min(window.innerWidth, window.innerHeight) < 600);
+      this.isSmallOrTouch = isSmallOrTouch;
       this.variant = isSmallOrTouch ? "mobile" : "desktop";
       this.info = STATIC_MANIFEST.variants[this.variant] || STATIC_MANIFEST.variants["mobile"];
       this.duration = this.info.count / this.fps;
@@ -406,7 +407,7 @@ export class FramePlayer {
       this.onProgress?.(1, "");
       this.onReady?.({ duration: this.duration, fps: this.fps });
 
-      // Warm full film into browser HTTP cache with 2 parallel workers on fast connections
+      // Warm sliding horizon ahead of playhead into HTTP cache on fast connections
       this.startHttpWarmStream();
     } catch (error) {
       this.fail(error);
@@ -427,6 +428,7 @@ export class FramePlayer {
           continue;
         }
         const focus = this.store ? this.store.lastFocusSheet : 0;
+        const horizonStart = Math.max(0, focus - 6);
         const horizonEnd = Math.min(total - 1, focus + WARM_HORIZON_SHEETS);
         let nextIdx = -1;
         for (let i = Math.max(0, focus); i <= horizonEnd; i++) {
@@ -436,15 +438,18 @@ export class FramePlayer {
           }
         }
         if (nextIdx === -1) {
-          // Wrap around if user started partway or wait when all sheets are warmed
-          for (let i = 0; i < total; i++) {
+          for (let i = Math.max(0, focus - 1); i >= horizonStart; i--) {
             if (!this.warmedHttp.has(i) && !this.store?.cache.has(i)) {
               nextIdx = i;
               break;
             }
           }
         }
-        if (nextIdx === -1) break;
+        if (nextIdx === -1) {
+          if (this.warmedHttp.size >= total) break;
+          await new Promise((r) => setTimeout(r, 450));
+          continue;
+        }
         this.warmedHttp.add(nextIdx);
         const ctrl = new AbortController();
         const timer = setTimeout(() => ctrl.abort(), 12000);
@@ -467,7 +472,6 @@ export class FramePlayer {
         await new Promise((r) => setTimeout(r, 20));
       }
     };
-    worker();
     worker();
   }
 
@@ -583,6 +587,11 @@ export class FramePlayer {
 
     if (!bitmap) return false;
 
+    const actualDrawnFrame = sheetToDraw * this.perSheet + cell;
+    if (!force && sheetToDraw !== targetSheet && actualDrawnFrame === this.frame && this.lastBlend === 0) {
+      return false;
+    }
+
     try {
       const sw = this.info.width, sh = this.info.height;
       this.drawImage(bitmap, (cell % this.columns) * sw, Math.floor(cell / this.columns) * sh, sw, sh);
@@ -607,7 +616,6 @@ export class FramePlayer {
       return false;
     }
 
-    const actualDrawnFrame = sheetToDraw * this.perSheet + cell;
     this.frame = actualDrawnFrame;
     if (DEBUG) {
       this.canvas.dataset.frame = String(actualDrawnFrame);
@@ -625,7 +633,7 @@ export class FramePlayer {
     const target = Math.max(0, Math.min(this.end, time));
     const q = Math.round(target * this.fps * 4);
     const index = Math.min(this.info.count - 1, q >> 2);
-    const blend = (q & 3) / 4;
+    const blend = this.isSmallOrTouch ? 0 : ((q & 3) / 4);
     if (index !== this.lastTargetIndex) {
       this.scrollDir = index > this.lastTargetIndex ? 1 : -1;
       this.lastTargetIndex = index;

@@ -1,7 +1,7 @@
 ﻿window.__filmBooted = true;
-import { events } from "./wedding.js?v=9.1";
-import { FRAMES_BASE, POSTER } from "./demo-config.js?v=9.1";
-import { FramePlayer } from "./frame-player.js?v=9.1";
+import { events } from "./wedding.js?v=9.2";
+import { FRAMES_BASE, POSTER } from "./demo-config.js?v=9.2";
+import { FramePlayer } from "./frame-player.js?v=9.2";
 
 const $ = selector => document.querySelector(selector);
 const canvas = $("#journey-video");
@@ -162,7 +162,7 @@ function inputAllowed(event) {
 // -------------------------------------------------------------
 // BUTTER-SMOOTH KINETIC SCROLLER (60FPS / 120FPS)
 // -------------------------------------------------------------
-const SMOOTH_TAU = 0.085;
+const SMOOTH_TAU = IS_TOUCH ? 0.035 : 0.085;
 let targetTime = 0;
 let smoothTime = 0;
 let isLoopRunning = false;
