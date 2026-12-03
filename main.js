@@ -1,6 +1,6 @@
-import { events } from "./wedding.js?v=8.5";
-import { FRAMES_BASE, POSTER, SKYLINE } from "./demo-config.js?v=8.5";
-import { FramePlayer } from "./frame-player.js?v=8.5";
+import { events } from "./wedding.js?v=8.7";
+import { FRAMES_BASE, POSTER } from "./demo-config.js?v=8.7";
+import { FramePlayer } from "./frame-player.js?v=8.7";
 
 const $ = selector => document.querySelector(selector);
 const canvas = $("#journey-video");
@@ -21,7 +21,6 @@ const FPS = 24;
 const FRAME = 1 / FPS;
 const hero = $(".hero-depth");
 const heroContent = $(".hero-content");
-let skyline = null;
 let stageWidth = 0;
 let stageHeight = 0;
 let duration = 50.416667;
@@ -30,46 +29,25 @@ let activeChapter = -1;
 let staticMode = false;
 let filmReady = false;
 let player;
-
-// Coordinate-only mask for hero skyline clip-path
-fetch(SKYLINE)
-  .then((response) => {
-    if (!response.ok) throw new Error("Mask unavailable");
-    return response.json();
-  })
-  .then((data) => {
-    skyline = data;
-    updateHeroDepth(presented);
-  })
-  .catch(() => {});
+let lastHeroTransform = "";
+let lastProgressScale = "";
+let safetyTimer = 0;
 
 function updateHeroDepth(time) {
   if (staticMode) {
-    if (hero) hero.style.clipPath = "none";
-    if (heroContent) heroContent.style.transform = "none";
+    if (heroContent && lastHeroTransform !== "none") {
+      heroContent.style.transform = "none";
+      lastHeroTransform = "none";
+    }
     return;
   }
-  if (!skyline || time >= starts[1] || !stageWidth) return;
-  const boundary =
-    skyline.frames[
-      Math.min(skyline.frames.length - 1, Math.floor(time * skyline.fps + 0.01))
-    ];
-  const scale = Math.max(
-    stageWidth / skyline.width,
-    stageHeight / skyline.height,
-  );
-  const offsetX = (stageWidth - skyline.width * scale) / 2;
-  const offsetY = (stageHeight - skyline.height * scale) / 2;
-  const right = offsetX + skyline.width * scale;
-  const points = [`${offsetX}px ${offsetY}px`, `${right}px ${offsetY}px`];
-  for (let x = boundary.length - 1; x >= 0; x--) {
-    points.push(
-      `${(offsetX + (x + 0.5) * scale).toFixed(2)}px ${(offsetY + boundary[x] * scale).toFixed(2)}px`,
-    );
-  }
-  if (hero) hero.style.clipPath = "none";
+  if (time >= starts[1]) return;
   const depth = clamp(time / 5, 0, 1);
-  if (heroContent) heroContent.style.transform = `translateY(${-depth * 18}px) scale(${1 - depth * 0.06})`;
+  const nextTransform = `translate3d(0, ${(-depth * 18).toFixed(1)}px, 0) scale(${(1 - depth * 0.06).toFixed(4)})`;
+  if (heroContent && nextTransform !== lastHeroTransform) {
+    heroContent.style.transform = nextTransform;
+    lastHeroTransform = nextTransform;
+  }
 }
 
 function updateChapter(time) {
@@ -107,27 +85,38 @@ function updateChapter(time) {
     }
   }
 
-  // Fade around scene boundaries
+  // Fade around scene boundaries (memoized to avoid redundant style recalculations)
   const fadeIn = index === 0 ? 1 : clamp((time - starts[index]) / 0.65, 0, 1);
   const fadeOut =
     index === copies.length - 1
       ? 1
       : clamp((starts[index + 1] - time) / 0.65, 0, 1);
   const alpha = staticMode ? 1 : Math.min(fadeIn, fadeOut);
-  if (copies[index]) {
-    copies[index].style.opacity = String(alpha * alpha * (3 - 2 * alpha));
+  const easedAlpha = (alpha * alpha * (3 - 2 * alpha)).toFixed(3);
+  if (copies[index] && copies[index].style.opacity !== easedAlpha) {
+    copies[index].style.opacity = easedAlpha;
   }
   updateHeroDepth(time);
   const progressFill = $("#progress-fill");
   if (progressFill) {
-    progressFill.style.transform =
-      `scaleX(${staticMode ? 0 : clamp(time / (duration - FRAME), 0, 1)})`;
+    const nextScale = `scaleX(${(staticMode ? 0 : clamp(time / (duration - FRAME), 0, 1)).toFixed(4)})`;
+    if (nextScale !== lastProgressScale) {
+      progressFill.style.transform = nextScale;
+      lastProgressScale = nextScale;
+    }
   }
 }
 
 function measure() {
-  stageWidth = stage.clientWidth;
-  stageHeight = stage.clientHeight;
+  const sw = stage.clientWidth;
+  const sh = stage.clientHeight;
+  if (stageWidth && stageHeight) {
+    const dw = Math.abs(stageWidth - sw);
+    const dh = Math.abs(stageHeight - sh);
+    if (dw < 4 && dh < 60) return;
+  }
+  stageWidth = sw;
+  stageHeight = sh;
   player?.resize();
   updateHeroDepth(presented);
 }
@@ -176,28 +165,30 @@ function updateTargetScroll() {
 }
 
 function kineticLoop() {
-  if (!player?.ready || staticMode) {
+  if (!player?.ready || staticMode || document.hidden) {
     isLoopRunning = false;
     return;
   }
 
-  // Smooth exponential dampening (Lerp) for butter-smooth camera movement
-  const diff = targetTime - smoothTime;
-  if (Math.abs(diff) < 0.0006) {
-    smoothTime = targetTime;
+  try {
+    const diff = targetTime - smoothTime;
+    if (Math.abs(diff) < 0.0006) {
+      smoothTime = targetTime;
+      presented = smoothTime;
+      player.scrubTo(smoothTime);
+      updateChapter(smoothTime);
+      isLoopRunning = false;
+      return;
+    }
+
+    smoothTime += diff * 0.22;
     presented = smoothTime;
     player.scrubTo(smoothTime);
     updateChapter(smoothTime);
+    requestAnimationFrame(kineticLoop);
+  } catch {
     isLoopRunning = false;
-    return;
   }
-
-  smoothTime += diff * 0.22;
-  presented = smoothTime;
-  player.scrubTo(smoothTime);
-  updateChapter(smoothTime);
-
-  requestAnimationFrame(kineticLoop);
 }
 
 // Native hardware-accelerated scroll listener
@@ -276,8 +267,8 @@ function loadFilm() {
     },
   });
   measure();
-  // Safety timeout: dismiss loader after 3.8s max even if low-bandwidth
-  setTimeout(() => {
+  clearTimeout(safetyTimer);
+  safetyTimer = setTimeout(() => {
     if (!filmReady) {
       finishLoader();
       updateTargetScroll();
@@ -294,7 +285,7 @@ function loadFilm() {
 }
 
 motionPreference.addEventListener("change", loadFilm);
-connection?.addEventListener("change", () => { if (connection.saveData) loadFilm(); });
+connection?.addEventListener("change", () => { if (connection.saveData && !filmReady) loadFilm(); });
 loadFilm();
 
 // -------------------------------------------------------------
@@ -667,6 +658,8 @@ function startAudio() {
 
 function handlePageHidden() {
   isAppBackgrounded = true;
+  clearInterval(audioFadeTimer);
+  player?.trimForBackground?.();
   if (!bgm) return;
   if (!bgm.paused || musicPlaying) {
     wasPlayingBeforeHidden = true;

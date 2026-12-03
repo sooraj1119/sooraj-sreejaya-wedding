@@ -265,10 +265,9 @@ button:focus-visible, a:focus-visible, summary:focus-visible { outline: 2px soli
   opacity: 0;
   visibility: hidden;
   pointer-events: none;
-  transition: opacity 0.5s var(--ease), transform 0.5s var(--ease);
+  transition: transform 0.45s var(--ease), visibility 0.45s var(--ease);
   transform: translate3d(0, 16px, 0);
   -webkit-transform: translate3d(0, 16px, 0);
-  will-change: opacity, transform;
   backface-visibility: hidden;
   isolation: isolate;
 }
@@ -276,6 +275,7 @@ button:focus-visible, a:focus-visible, summary:focus-visible { outline: 2px soli
   opacity: 1;
   visibility: visible;
   pointer-events: none;
+  will-change: opacity, transform;
   transform: translate3d(0, 0, 0);
   -webkit-transform: translate3d(0, 0, 0);
 }
@@ -804,4 +804,19 @@ dialog .text-link:hover {
 }
 .static-journey .journey-stage {
   position: relative;
+}
+
+/* Mobile GPU Stability Optimization: eliminate heavy shader/blur compositor stalls */
+@media (max-width: 768px) {
+  #journey-video {
+    filter: none !important;
+    -webkit-filter: none !important;
+  }
+  .header-link,
+  .scroll-cue,
+  .audio-prompt,
+  dialog::backdrop {
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+  }
 }

@@ -1,6 +1,6 @@
-﻿import { events } from "./wedding.js?v=8.4";
-import { FRAMES_BASE, POSTER } from "./demo-config.js?v=8.4";
-import { FramePlayer } from "./frame-player.js?v=8.4";
+﻿import { events } from "./wedding.js?v=8.7";
+import { FRAMES_BASE, POSTER } from "./demo-config.js?v=8.7";
+import { FramePlayer } from "./frame-player.js?v=8.7";
 
 const $ = selector => document.querySelector(selector);
 const canvas = $("#journey-video");
@@ -164,28 +164,30 @@ function updateTargetScroll() {
 }
 
 function kineticLoop() {
-  if (!player?.ready || staticMode) {
+  if (!player?.ready || staticMode || document.hidden) {
     isLoopRunning = false;
     return;
   }
 
-  // Smooth exponential dampening (Lerp) for natural, butter-smooth camera movement
-  const diff = targetTime - smoothTime;
-  if (Math.abs(diff) < 0.0006) {
-    smoothTime = targetTime;
+  try {
+    const diff = targetTime - smoothTime;
+    if (Math.abs(diff) < 0.0006) {
+      smoothTime = targetTime;
+      presented = smoothTime;
+      player.scrubTo(smoothTime);
+      updateChapter(smoothTime);
+      isLoopRunning = false;
+      return;
+    }
+
+    smoothTime += diff * 0.22;
     presented = smoothTime;
     player.scrubTo(smoothTime);
     updateChapter(smoothTime);
+    requestAnimationFrame(kineticLoop);
+  } catch {
     isLoopRunning = false;
-    return;
   }
-
-  smoothTime += diff * 0.22;
-  presented = smoothTime;
-  player.scrubTo(smoothTime);
-  updateChapter(smoothTime);
-
-  requestAnimationFrame(kineticLoop);
 }
 
 window.addEventListener("scroll", updateTargetScroll, { passive: true });
@@ -829,6 +831,7 @@ function startAudio() {
 }
 
 function pauseAudio(isManual = false) {
+  clearInterval(audioFadeTimer);
   if (!bgm) return;
   if (isManual) {
     userPaused = true;
@@ -853,6 +856,8 @@ function toggleAudio() {
 
 function handlePageHidden() {
   isAppBackgrounded = true;
+  clearInterval(audioFadeTimer);
+  player?.trimForBackground?.();
   if (!bgm) return;
   if (!bgm.paused || musicPlaying) {
     wasPlayingBeforeHidden = true;
