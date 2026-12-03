@@ -34,6 +34,10 @@ class FrameSheets {
     this.behindSheets = this.maxCacheSheets >= 10 ? 3 : 2;
     this.prefetchSheets = Math.max(2, this.maxCacheSheets - this.behindSheets - 1);
     this.cache = new Map();
+    this.blobs = new Map();
+    this.blobBytes = 0;
+    const devMem = typeof navigator !== "undefined" ? (navigator.deviceMemory || 4) : 4;
+    this.maxBlobBytes = devMem <= 2 ? (28 * 1024 * 1024) : (96 * 1024 * 1024);
     this.loading = new Set();
     this.inFlight = new Map();
     this.abortControllers = new Map();
@@ -54,11 +58,18 @@ class FrameSheets {
   }
 
   async fetchBlob(index, timeoutMs = 12000, controller = new AbortController()) {
+    const cachedBlob = this.blobs.get(index);
+    if (cachedBlob) return cachedBlob;
     const timer = setTimeout(() => controller.abort(), timeoutMs);
     try {
       const response = await fetch(this.sheetUrl(index), { signal: controller.signal });
       if (!response.ok) throw new Error(`Sheet ${index} status ${response.status}`);
-      return await response.blob();
+      const blob = await response.blob();
+      if (!this.closed && !this.blobs.has(index) && (this.blobBytes + blob.size) <= this.maxBlobBytes) {
+        this.blobs.set(index, blob);
+        this.blobBytes += blob.size;
+      }
+      return blob;
     } finally {
       clearTimeout(timer);
     }
@@ -274,6 +285,8 @@ class FrameSheets {
       closeBitmap(bitmap);
     }
     this.cache.clear();
+    this.blobs.clear();
+    this.blobBytes = 0;
     this.inFlight.clear();
     this.loading.clear();
   }
@@ -349,7 +362,7 @@ export class FramePlayer {
       this.end = (this.info.count - 1) / this.fps;
 
       // Keep cache + concurrent in-flight decodes strictly within mobile/desktop VRAM budget
-      const activeConcurrency = isSmallOrTouch ? 2 : 3;
+      const activeConcurrency = 3;
       const sheetBytes = Math.max(
         1,
         (this.info.width * STATIC_MANIFEST.columns) * (this.info.height * STATIC_MANIFEST.rows) * 4,
@@ -368,31 +381,33 @@ export class FramePlayer {
       if (DEBUG) this.canvas.dataset.maxCacheSheets = String(maxCacheSheets);
       this.resize();
 
-      // Golden Runway Buffer: pre-decode initial sheets fitting safely within GPU budget
-      const warmCount = Math.min(this.info.sheets, Math.min(5, maxCacheSheets));
-      let warmed = 0;
-      this.onProgress?.(0.1, "Preparing your journey...");
+      // Stage 1: Verify and decode initial GPU runway (sheets 0..N-1) so 404/offline fails fast
+      const total = this.info.sheets;
+      const initialDecodeCount = Math.min(total, Math.min(5, maxCacheSheets));
+      let completed = 0;
+      this.onProgress?.(0.02, "Preparing your journey...");
 
-      const warmPromises = Array.from({ length: warmCount }, async (_, i) => {
+      const initialTasks = Array.from({ length: initialDecodeCount }, async (_, i) => {
         try {
-          await this.store.fetchAndDecode(i, 12000);
+          await this.store.fetchAndDecode(i, 9000);
           this.warmedHttp.add(i);
         } catch {}
-        warmed += 1;
-        if (!this.ready && !this.closed) this.onProgress?.(0.1 + (warmed / warmCount) * 0.9, "Preparing your journey...");
+        completed += 1;
+        if (!this.ready && !this.closed) {
+          this.onProgress?.(0.02 + (completed / total) * 0.96, "Preparing your journey...");
+        }
       });
 
       await Promise.race([
-        Promise.all(warmPromises),
-        new Promise((resolve) => setTimeout(resolve, 3500)),
+        Promise.all(initialTasks),
+        new Promise((resolve) => setTimeout(resolve, 6000)),
       ]);
       if (this.closed) return;
 
-      // Ensure sheet 0 actually loaded (or give it a focused grace window) so 404/offline triggers static fallback
       if (!this.store.cache.has(0)) {
         await Promise.race([
-          this.store.fetchAndDecode(0, 6000).catch(() => null),
-          new Promise((r) => setTimeout(r, 6000)),
+          this.store.fetchAndDecode(0, 5000).catch(() => null),
+          new Promise((r) => setTimeout(r, 5000)),
         ]);
       }
       if (this.closed) return;
@@ -401,6 +416,57 @@ export class FramePlayer {
         return this.fail(new Error("First frames unavailable"));
       }
 
+      // Stage 2: Preload remaining sprite sheets into memory/HTTP cache before unlocking scroll
+      const conn = typeof navigator !== "undefined" ? navigator.connection : null;
+      if (!conn?.saveData) {
+        let nextToFetch = initialDecodeCount;
+        const preloadWorkers = Math.min(total - initialDecodeCount, isSmallOrTouch ? 4 : 6);
+        const runPreloadWorker = async () => {
+          while (!this.closed) {
+            const idx = nextToFetch++;
+            if (idx >= total) break;
+            if (!this.store.blobs.has(idx) && !this.store.cache.has(idx)) {
+              for (let attempt = 1; attempt <= 3 && !this.closed; attempt++) {
+                try {
+                  await this.store.fetchBlob(idx, 12000);
+                  this.warmedHttp.add(idx);
+                  break;
+                } catch {
+                  if (attempt < 3) {
+                    await new Promise((r) => setTimeout(r, 400 * attempt));
+                  } else {
+                    this.warmedHttp.add(idx);
+                    this.warmFails.set(idx, attempt);
+                  }
+                }
+              }
+            } else {
+              this.warmedHttp.add(idx);
+            }
+            completed += 1;
+            if (!this.ready && !this.closed) {
+              const ratio = Math.min(0.99, 0.02 + (completed / total) * 0.97);
+              this.onProgress?.(ratio, "Loading cinematic scenes...");
+            }
+          }
+        };
+        if (preloadWorkers > 0) {
+          await Promise.all(Array.from({ length: preloadWorkers }, runPreloadWorker));
+        }
+      }
+      if (this.closed) return;
+
+      // Top up GPU VRAM cache with first sheets from RAM blobs cleanly before reveal
+      const gpuPreloadCount = Math.min(total, maxCacheSheets);
+      const gpuTopUp = [];
+      for (let i = 0; i < gpuPreloadCount; i++) {
+        if (!this.store.cache.has(i)) {
+          gpuTopUp.push(this.store.fetchAndDecode(i, 6000).catch(() => null));
+        }
+      }
+      if (gpuTopUp.length > 0) await Promise.all(gpuTopUp);
+      if (this.closed) return;
+
       this.lastCanvasW = this.lastCanvasH = 0;
       this.resize();
       this.drawFrame(0, true);
@@ -408,8 +474,10 @@ export class FramePlayer {
       this.onProgress?.(1, "");
       this.onReady?.({ duration: this.duration, fps: this.fps });
 
-      // Warm sliding horizon ahead of playhead into HTTP cache on fast connections
-      this.startHttpWarmStream();
+      // Fallback warm stream only activates if saveData skipped full preload
+      if (this.warmedHttp.size < total) {
+        this.startHttpWarmStream();
+      }
     } catch (error) {
       this.fail(error);
     }

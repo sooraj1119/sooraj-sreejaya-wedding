@@ -72,6 +72,7 @@ button:focus-visible, a:focus-visible, summary:focus-visible { outline: 2px soli
   background: radial-gradient(circle at center, #26231e 0%, #151310 100%);
   color: var(--paper);
   transition: opacity 0.5s var(--ease), visibility 0.5s var(--ease);
+  touch-action: none;
 }
 .film-loader.is-done {
   opacity: 0;

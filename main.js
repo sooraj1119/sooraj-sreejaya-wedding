@@ -1,7 +1,7 @@
 window.__filmBooted = true;
-import { events } from "./wedding.js?v=9.2";
-import { FRAMES_BASE, POSTER } from "./demo-config.js?v=9.2";
-import { FramePlayer } from "./frame-player.js?v=9.2";
+import { events } from "./wedding.js?v=9.3";
+import { FRAMES_BASE, POSTER } from "./demo-config.js?v=9.3";
+import { FramePlayer } from "./frame-player.js?v=9.3";
 
 const $ = selector => document.querySelector(selector);
 const canvas = $("#journey-video");
@@ -38,6 +38,8 @@ let player;
 let lastHeroTransform = "";
 let lastProgressScale = "";
 let safetyTimer = 0;
+let lastProgressAt = 0;
+let loadStartedAt = 0;
 let maxScroll = 1;
 
 function computeMaxScroll() {
@@ -275,11 +277,14 @@ function loadFilm() {
   presented = 0;
   activeChapter = -1;
   updateChapter(0);
+  loadStartedAt = Date.now();
+  lastProgressAt = loadStartedAt;
   player = new FramePlayer({
     canvas, status,
     framesBase: FRAMES_BASE,
     poster: POSTER,
     onProgress(ratio, label) {
+      lastProgressAt = Date.now();
       setLoadProgress(ratio, label);
     },
     onFrame(time) {
@@ -290,6 +295,9 @@ function loadFilm() {
       duration = film.duration;
       finishLoader();
       updateTargetScroll();
+      smoothTime = targetTime;
+      player.scrubTo(smoothTime);
+      updateChapter(smoothTime);
     },
     onError() {
       enterStaticMode();
@@ -297,16 +305,21 @@ function loadFilm() {
   });
   measure();
   clearTimeout(safetyTimer);
-  safetyTimer = setTimeout(() => {
-    if (!filmReady) {
+  const checkWatchdog = () => {
+    if (filmReady || player?.closed) return;
+    const now = Date.now();
+    if (now - lastProgressAt > 20000 || now - loadStartedAt > 120000) {
       if (player?.ready) {
         finishLoader();
         updateTargetScroll();
       } else {
         enterStaticMode();
       }
+      return;
     }
-  }, 11000);
+    safetyTimer = setTimeout(checkWatchdog, 3000);
+  };
+  safetyTimer = setTimeout(checkWatchdog, 3000);
 
   if (!staticMode) {
     status.textContent = "Preparing your journey…";
